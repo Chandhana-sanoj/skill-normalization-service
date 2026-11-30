@@ -15,13 +15,13 @@ from app.services.normalizer import SkillNormalizer
 
 def _make_normalizer(org_input_mappings=None):
     """Return a SkillNormalizer with minimal mocked dependencies."""
-    # canonical_map: id → name
+    # canonical_map: id â†’ name
     canonical_map = {
         42: "Python",
         99: "JavaScript",
     }
 
-    # alias_map: lower(alias) → {canonical_id, ...}
+    # alias_map: lower(alias) â†’ {canonical_id, ...}
     alias_map = {
         "python": {42},
         "js": {99},
@@ -46,6 +46,48 @@ def _make_normalizer(org_input_mappings=None):
     )
     return normalizer
 
+def test_unresolved_skill_uses_organization_llm_provider():
+    normalizer = _make_normalizer(org_input_mappings={})
+
+    suggestion = {
+        "name": "Python",
+        "description": "Programming language",
+        "category": "Technology & Data",
+        "aliases": ["Python"],
+    }
+
+    mock_provider = MagicMock()
+    mock_provider.suggest.return_value = suggestion
+
+    with patch(
+        "app.services.normalizer.OrganizationLLMService"
+    ) as mock_service:
+        mock_service.return_value.get_provider.return_value = mock_provider
+
+        with patch.object(
+            normalizer.matcher, "match", return_value=None
+        ), patch.object(
+            normalizer.embedding_matcher, "get_candidates", return_value=[]
+        ), patch.object(
+            normalizer.unresolved_repository, "save", return_value=123
+        ), patch.object(
+            normalizer.unresolved_repository, "save_suggestion"
+        ) as mock_save_suggestion:
+
+            result = normalizer.normalize("SomeUnmatchedSkill")
+
+    assert result["status"] == "unresolved"
+
+    mock_service.return_value.get_provider.assert_called_once_with(
+        normalizer.organization_id
+    )
+
+    mock_provider.suggest.assert_called_once_with(
+        raw_skill="SomeUnmatchedSkill"
+    )
+
+    mock_save_suggestion.assert_called_once()
+
 
 class TestOrgInputMappingResolution:
 
@@ -65,7 +107,7 @@ class TestOrgInputMappingResolution:
         assert result["description"] == "General-purpose programming language"
         assert result["category"] == "Programming Languages"
 
-        # Alias matcher and embedding matcher must NOT be called — the mapping
+        # Alias matcher and embedding matcher must NOT be called â€” the mapping
         # short-circuits before reaching them.
         mock_alias.assert_not_called()
         mock_emb.assert_not_called()
@@ -114,28 +156,59 @@ class TestOrgInputMappingResolution:
         assert result["skill"] == "Python"
         mock_alias.assert_called_once()
 
+
     def test_mapping_is_org_scoped_no_cross_contamination(self):
         """Two normalizers for different orgs have independent mappings."""
         normalizer_org_10 = _make_normalizer(org_input_mappings={"pythonn": 42})
-        normalizer_org_20 = _make_normalizer(org_input_mappings={})  # No mapping for org 20
+        normalizer_org_20 = _make_normalizer(org_input_mappings={})
 
-        with patch.object(normalizer_org_10.matcher, "match", return_value=None), \
-             patch.object(normalizer_org_10.embedding_matcher, "get_candidates", return_value=[]):
-
+        with patch.object(
+            normalizer_org_10.matcher, "match", return_value=None
+        ), patch.object(
+            normalizer_org_10.embedding_matcher, "get_candidates", return_value=[]
+        ):
             result_10 = normalizer_org_10.normalize("pythonn")
 
-        with patch.object(normalizer_org_20.matcher, "match", return_value=None), \
-             patch.object(normalizer_org_20.embedding_matcher, "get_candidates", return_value=[]), \
-             patch.object(normalizer_org_20.unresolved_repository, "save", return_value=1), \
-             patch("app.services.normalizer.GroqSkillSuggester") as mock_groq:
+        with patch.object(
+            normalizer_org_20.matcher, "match", return_value=None
+        ), patch.object(
+            normalizer_org_20.embedding_matcher, "get_candidates", return_value=[]
+        ), patch.object(
+            normalizer_org_20.unresolved_repository, "save", return_value=1
+        ), patch(
+            "app.services.normalizer.OrganizationLLMService"
+        ) as mock_llm_service:
 
-            mock_groq.return_value.suggest.side_effect = Exception("No LLM in test")
+            mock_llm_service.return_value.get_provider.return_value = None
+
             result_20 = normalizer_org_20.normalize("pythonn")
 
-        # Org 10 resolves via mapping.
         assert result_10["status"] == "matched"
         assert result_10["skill"] == "Python"
 
-        # Org 20 goes unresolved (no mapping, no alias/embedding match).
         assert result_20["status"] == "unresolved"
-        assert result_20["skill"] is None
+
+
+    def test_llm_failure_does_not_break_normalization(self):
+        """An LLM failure must not prevent unresolved skill processing."""
+        normalizer = _make_normalizer(org_input_mappings={})
+
+        with patch.object(
+            normalizer.matcher, "match", return_value=None
+        ), patch.object(
+            normalizer.embedding_matcher, "get_candidates", return_value=[]
+        ), patch.object(
+            normalizer.unresolved_repository, "save", return_value=123
+        ), patch(
+            "app.services.normalizer.OrganizationLLMService"
+        ) as mock_service:
+
+            mock_service.return_value.get_provider.side_effect = RuntimeError(
+                "LLM provider unavailable"
+            )
+
+            result = normalizer.normalize("SomeUnmatchedSkill")
+
+        assert result["status"] == "unresolved"
+        assert result["input"] == "SomeUnmatchedSkill"
+        assert result["skill"] is None

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, createContext, useContext } from "react";
+﻿import { useState, useEffect, useCallback, useRef, createContext, useContext } from "react";
 import {
   clearToken, getToken, setToken, login,
   fetchDashboard, fetchOrganizations, updateOrgStatus, deleteOrganization,
@@ -10,6 +10,7 @@ import {
   fetchCategories,
 } from "./client.js";
 import "./SuperAdmin.css";
+import "../llm-config.css";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SVG ICONS
@@ -31,6 +32,7 @@ const Icons = {
   orgInactive: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>,
   aliases: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>,
   normEvents: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>,
+  llmConfig: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 4.93a10 10 0 0 0 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M8.46 8.46a5 5 0 0 0 0 7.07"/></svg>,
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -85,6 +87,7 @@ const NAV_ITEMS = [
   { to: "/super-admin/org-skill-review",      label: "Skill Review",          icon: Icons.review },
   { to: "/super-admin/normalization-history", label: "Normalization History", icon: Icons.history },
   { to: "/super-admin/unresolved-skills",     label: "Unresolved Skills",     icon: Icons.unresolved },
+  { to: "/super-admin/llm-config",           label: "LLM Configuration",     icon: Icons.llmConfig },
 ];
 
 function Layout({ children }) {
@@ -1102,6 +1105,725 @@ function UnresolvedSkillsPage() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// LLM CONFIGURATION (SUPER ADMIN) — compact redesign
+// ═══════════════════════════════════════════════════════════════════════════
+
+const LLM_PROVIDERS = [
+  { value: "groq",      label: "Groq",                       needsKey: true,  needsUrl: false, keyOptional: false },
+  { value: "openai",    label: "OpenAI",                     needsKey: true,  needsUrl: false, keyOptional: false },
+  { value: "gemini",    label: "Google Gemini",              needsKey: true,  needsUrl: false, keyOptional: false },
+  { value: "anthropic", label: "Anthropic",                  needsKey: true,  needsUrl: false, keyOptional: false },
+  { value: "ollama",    label: "Ollama",                     needsKey: false, needsUrl: true,  keyOptional: false },
+  { value: "custom",    label: "Custom (OpenAI-compatible)", needsKey: false, needsUrl: true,  keyOptional: true  },
+];
+
+function getLLMProvider(value) {
+  return LLM_PROVIDERS.find((p) => p.value === value) ?? LLM_PROVIDERS[0];
+}
+function llmProviderLabel(val) {
+  return LLM_PROVIDERS.find((p) => p.value === val)?.label ?? val ?? "—";
+}
+function formatLLMDateTime(isoStr) {
+  if (!isoStr) return "—";
+  try { return new Date(isoStr).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); }
+  catch { return isoStr; }
+}
+
+function LLMStatusChip({ status }) {
+  const map = {
+    verified:   { cls: "llm-chip--verified",   label: "Verified" },
+    unverified: { cls: "llm-chip--unverified", label: "Unverified" },
+    failed:     { cls: "llm-chip--failed",     label: "Failed" },
+  };
+  const { cls = "llm-chip--unverified", label = status ?? "—" } = map[status] ?? {};
+  return <span className={`llm-chip ${cls}`}>{label}</span>;
+}
+
+// ── SA Model Selector ──────────────────────────────────────────────────────
+function SAModelSelector({ orgId, provider, apiKey, baseUrl, model, onChange, savedConfig, disabled }) {
+  const [models, setModels]         = useState([]);
+  const [loading, setLoading]       = useState(false);
+  const [fetchError, setFetchError] = useState(null);
+  const [open, setOpen]             = useState(false);
+  const [search, setSearch]         = useState(model || "");
+  const wrapperRef = useRef(null);
+
+  useEffect(() => { setSearch(model || ""); }, [model]);
+
+  useEffect(() => {
+    function onOutside(e) {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target)) setOpen(false);
+    }
+    document.addEventListener("mousedown", onOutside);
+    return () => document.removeEventListener("mousedown", onOutside);
+  }, []);
+
+  const fetchModels = useCallback(async () => {
+    if (!orgId) return;
+    setLoading(true); setFetchError(null); setModels([]);
+    try {
+      const body = { provider };
+      if (apiKey && apiKey.trim()) body.api_key = apiKey.trim();
+      if (baseUrl && baseUrl.trim()) body.base_url = baseUrl.trim();
+      const data = await apiRequest(`/api/v1/super-admin/llm/${orgId}/models`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      setModels(data.models ?? []);
+    } catch (e) {
+      setFetchError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [orgId, provider, apiKey, baseUrl]);
+
+  useEffect(() => {
+    setModels([]); setFetchError(null);
+    const provDef = getLLMProvider(provider);
+    const hasKey = !!(apiKey && apiKey.trim()) || !!(savedConfig?.has_api_key && savedConfig?.provider === provider);
+    const hasUrl = !!(baseUrl && baseUrl.trim());
+    const autoFetch =
+      provider === "groq" ||
+      (!provDef.needsKey && !provDef.needsUrl) ||
+      (provDef.needsKey && hasKey) ||
+      (provDef.needsUrl && hasUrl);
+    if (autoFetch && orgId) fetchModels();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provider, orgId]);
+
+  const filtered = search.trim()
+    ? models.filter((m) =>
+        m.id.toLowerCase().includes(search.trim().toLowerCase()) ||
+        (m.name && m.name.toLowerCase().includes(search.trim().toLowerCase()))
+      )
+    : models;
+
+  function handleInputChange(e) {
+    setSearch(e.target.value); onChange(e.target.value); setOpen(true);
+  }
+  function handleSelect(id) {
+    setSearch(id); onChange(id); setOpen(false);
+  }
+
+  return (
+    <div className="llm-model-wrapper" ref={wrapperRef}>
+      <input
+        type="text"
+        className="llm-model-search"
+        placeholder="Search or type model ID…"
+        value={search}
+        onChange={handleInputChange}
+        onFocus={() => { if (models.length > 0) setOpen(true); }}
+        disabled={disabled}
+        autoComplete="off"
+      />
+      {open && !loading && filtered.length > 0 && (
+        <div className="llm-model-dropdown">
+          {filtered.map((m) => (
+            <div
+              key={m.id}
+              className={`llm-model-option${m.id === model ? " llm-model-option--active" : ""}`}
+              onMouseDown={() => handleSelect(m.id)}
+            >
+              <div className="llm-model-option-top">
+                <span>{m.name && m.name !== m.id ? m.name : m.id}</span>
+                <span className="llm-model-option-badges">
+                  {m.lifecycle && m.lifecycle !== "available" && (
+                    <span className={`llm-badge llm-badge--${m.lifecycle === "preview" ? "preview" : m.lifecycle === "unknown" ? "unknown" : "deprecated"}`}>
+                      {m.lifecycle.charAt(0).toUpperCase() + m.lifecycle.slice(1)}
+                    </span>
+                  )}
+                  {m.compatibility === "incompatible" && (
+                    <span className="llm-badge llm-badge--deprecated">Incompatible</span>
+                  )}
+                  {m.compatibility === "unknown" && (
+                    <span className="llm-badge llm-badge--unknown" title="Capability cannot be confirmed from provider metadata">Cap. unknown</span>
+                  )}
+                </span>
+              </div>
+              {m.name && m.name !== m.id && <div className="llm-model-option-id">{m.id}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+      {open && !loading && search.trim() && filtered.length === 0 && models.length > 0 && (
+        <div className="llm-model-dropdown">
+          <div className="llm-model-no-results">No matching models. Press Enter to use &ldquo;{search}&rdquo;.</div>
+        </div>
+      )}
+      <div className="llm-model-status">
+        {loading && <><span className="spinner" style={{ width: 11, height: 11, flexShrink: 0 }} />Loading models…</>}
+        {!loading && fetchError && (
+          <span style={{ color: "var(--color-accent)" }}>
+            Model list unavailable — type manually.&nbsp;
+            <button className="llm-model-refresh" onClick={fetchModels} disabled={disabled}>Retry</button>
+          </span>
+        )}
+        {!loading && !fetchError && models.length > 0 && (
+          <><span>{models.length} model{models.length !== 1 ? "s" : ""}.</span>
+          <button className="llm-model-refresh" onClick={fetchModels} disabled={disabled || loading}>Refresh</button></>
+        )}
+        {!loading && !fetchError && models.length === 0 && (
+          <><span>No models loaded.</span>
+          <button className="llm-model-refresh" onClick={fetchModels} disabled={disabled || loading}>Load models</button></>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── SA LLM Config Page ─────────────────────────────────────────────────────
+
+// Map verify status codes → concise human-readable messages shown in the UI.
+const SA_VERIFY_STATUS_LABELS = {
+  invalid:          "Check your API key and try again.",
+  rate_limited:     "Too many requests. Please try again later.",
+  timeout:          "The provider took too long to respond. Try again.",
+  unavailable:      "Unable to connect to the provider.",
+  unable_to_verify: "Verification could not be completed. Try again.",
+};
+
+function saFriendlyVerifyMessage(verifyResult) {
+  if (!verifyResult || verifyResult.status === "verified") return "";
+  const label = SA_VERIFY_STATUS_LABELS[verifyResult.status];
+  if (label) return label;
+  return verifyResult.message || "Verification failed.";
+}
+
+function saSanitiseErrorMessage(raw) {
+  if (!raw) return "An unexpected error occurred.";
+  if (raw.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw);
+      const inner = parsed.message || parsed.detail || parsed.error;
+      if (inner && typeof inner === "string") return inner;
+      if (inner && typeof inner === "object") {
+        const deeper = inner.message || inner.detail;
+        if (deeper && typeof deeper === "string") return deeper;
+      }
+    } catch { /* fall through */ }
+    return "The provider rejected the configuration. Verify your settings and try again.";
+  }
+  return raw;
+}
+
+function SALLMConfigPage() {
+  // ── Org selector ────────────────────────────────────────────────────────
+  const [orgs, setOrgs]           = useState([]);
+  const [orgsLoading, setOrgsLoading] = useState(true);
+  const [orgsError, setOrgsError] = useState(null);
+  const [selectedOrgId, setSelectedOrgId] = useState("");
+
+  // ── Loaded config ────────────────────────────────────────────────────────
+  const [config, setConfig]           = useState(null);
+  const [configured, setConfigured]   = useState(false);
+  const [systemDefault, setSystemDefault] = useState(null);
+  const [configLoading, setConfigLoading] = useState(false);
+  const [configError, setConfigError]   = useState(null);
+
+  // ── Form ─────────────────────────────────────────────────────────────────
+  const [provider, setProvider] = useState("groq");
+  const [model, setModel]       = useState("");
+  const [apiKey, setApiKey]     = useState("");
+  const [baseUrl, setBaseUrl]   = useState("");
+  const [reason, setReason]     = useState("");
+
+  // ── Verify ────────────────────────────────────────────────────────────────
+  const [verifying, setVerifying]       = useState(false);
+  const [verifyResult, setVerifyResult] = useState(null);
+  const [verifyError, setVerifyError]   = useState(null);
+
+  // ── Save ─────────────────────────────────────────────────────────────────
+  const [saving, setSaving]         = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState(null);
+  const [saveError, setSaveError]     = useState(null);
+
+  // ── Reset ─────────────────────────────────────────────────────────────────
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting]       = useState(false);
+  const [resetError, setResetError]     = useState(null);
+
+  // ── History ────────────────────────────────────────────────────────────
+  const [history, setHistory]               = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError]     = useState(null);
+
+  const [toast, setToast] = useState(null);
+
+  // Load org list on mount
+  useEffect(() => {
+    setOrgsLoading(true); setOrgsError(null);
+    fetchOrganizations()
+      .then((d) => {
+        const list = Array.isArray(d) ? d : (d.organizations ?? []);
+        setOrgs(list);
+        if (list.length > 0) setSelectedOrgId(String(list[0].id));
+      })
+      .catch((e) => setOrgsError(e.message))
+      .finally(() => setOrgsLoading(false));
+  }, []);
+
+  const loadConfig = useCallback(() => {
+    if (!selectedOrgId) return;
+    setConfigLoading(true); setConfigError(null);
+    setConfig(null); setConfigured(false);
+    apiRequest(`/api/v1/super-admin/llm/${selectedOrgId}/config`)
+      .then((d) => {
+        setConfigured(d.configured ?? false);
+        setConfig(d.config ?? null);
+        if (d.system_default) setSystemDefault(d.system_default);
+        if (d.config) {
+          setProvider(d.config.provider ?? "groq");
+          setModel(d.config.model ?? "");
+          setBaseUrl(d.config.base_url ?? "");
+          setApiKey("");
+        } else {
+          setProvider("groq"); setModel(""); setBaseUrl(""); setApiKey("");
+        }
+      })
+      .catch((e) => setConfigError(e.message))
+      .finally(() => setConfigLoading(false));
+  }, [selectedOrgId]);
+
+  const loadHistory = useCallback(() => {
+    if (!selectedOrgId) return;
+    setHistoryLoading(true); setHistoryError(null);
+    apiRequest(`/api/v1/super-admin/llm/${selectedOrgId}/history`)
+      .then((d) => setHistory(d.history ?? []))
+      .catch((e) => setHistoryError(e.message))
+      .finally(() => setHistoryLoading(false));
+  }, [selectedOrgId]);
+
+  useEffect(() => {
+    setVerifyResult(null); setVerifyError(null);
+    setSaveSuccess(null); setSaveError(null); setResetError(null);
+    loadConfig(); loadHistory();
+  }, [loadConfig, loadHistory]);
+
+  function markDirty() {
+    setVerifyResult(null); setVerifyError(null);
+    setSaveSuccess(null); setSaveError(null); setResetError(null);
+  }
+  function handleProviderChange(e) {
+    setProvider(e.target.value); setApiKey(""); setBaseUrl(""); setModel(""); markDirty();
+  }
+
+  const providerDef = getLLMProvider(provider);
+
+  function validate() {
+    if (!selectedOrgId) return "Please select an organization.";
+    if (!provider) return "Please select a provider.";
+    if (!model.trim()) return "Model is required.";
+    if (providerDef.needsKey && !providerDef.keyOptional) {
+      const hasExisting = config && config.has_api_key && config.provider === provider;
+      if (!hasExisting && !apiKey.trim()) return `An API key is required for ${providerDef.label}.`;
+    }
+    if (provider === "ollama" && !baseUrl.trim()) return "Base URL is required for Ollama.";
+    return null;
+  }
+
+  function buildPayload() {
+    const p = { provider, model: model.trim(), base_url: baseUrl.trim() || null };
+    if (apiKey.trim()) p.api_key = apiKey.trim();
+    if (reason.trim()) p.reason = reason.trim();
+    return p;
+  }
+
+  async function handleVerify(e) {
+    e.preventDefault();
+    const err = validate();
+    if (err) { setVerifyError(err); return; }
+    setVerifying(true); setVerifyResult(null); setVerifyError(null); setSaveSuccess(null);
+    try {
+      const res = await apiRequest(`/api/v1/super-admin/llm/${selectedOrgId}/verify`, {
+        method: "POST",
+        body: JSON.stringify(buildPayload()),
+      });
+      setVerifyResult(res);
+    } catch (err) {
+      setVerifyError(err.message);
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  async function handleSave(e) {
+    e.preventDefault();
+    const err = validate();
+    if (err) { setSaveError(err); return; }
+    setSaving(true); setSaveError(null); setSaveSuccess(null);
+    try {
+      await apiRequest(`/api/v1/super-admin/llm/${selectedOrgId}/config`, {
+        method: "PUT",
+        body: JSON.stringify(buildPayload()),
+      });
+      setSaveSuccess("LLM configuration saved and activated successfully.");
+      setApiKey("");
+      setReason("");  // clear reason after save
+      loadConfig(); loadHistory();
+      setToast({ message: "LLM configuration saved.", type: "success" });
+    } catch (err) {
+      setSaveError(saSanitiseErrorMessage(err.message));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleReset() {
+    setResetting(true); setResetError(null);
+    try {
+      await apiRequest(`/api/v1/super-admin/llm/${selectedOrgId}/config`, { method: "DELETE" });
+      setConfirmReset(false);
+      setApiKey(""); setModel(""); setBaseUrl(""); setProvider("groq");
+      setVerifyResult(null); setVerifyError(null); setSaveSuccess(null); setSaveError(null);
+      loadConfig(); loadHistory();
+      setToast({ message: "Reset to system default.", type: "success" });
+    } catch (err) {
+      setResetError(err.message);
+    } finally {
+      setResetting(false);
+    }
+  }
+
+  const verifiedOk = verifyResult && verifyResult.status === "verified";
+  const verifyFailed = verifyResult && verifyResult.status !== "verified";
+  const busy = verifying || saving || resetting || configLoading;
+  const isUsingDefault = !configured;
+  const selectedOrgName = orgs.find((o) => String(o.id) === selectedOrgId)?.name ?? selectedOrgId;
+
+  return (
+    <div className="page">
+      <Toast message={toast?.message} type={toast?.type} onDismiss={() => setToast(null)} />
+
+      {/* ── Page header ── */}
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">LLM Configuration</h1>
+          <p className="page-subtitle">Manage the LLM provider for each organization&apos;s skill normalization pipeline.</p>
+        </div>
+      </div>
+
+      {/* ── Org selector ── */}
+      <div className="llm-section">
+        <h2 className="llm-section-title">Select Organization</h2>
+        {orgsLoading && <div className="state-loading"><span className="spinner" />Loading organizations…</div>}
+        {!orgsLoading && orgsError && (
+          <div className="state-error" role="alert">
+            <strong>Could not load organizations.</strong><p>{orgsError}</p>
+          </div>
+        )}
+        {!orgsLoading && !orgsError && (
+          <div className="form-field" style={{ marginTop: 10 }}>
+            <label htmlFor="llm-sa-org">Organization <span className="required">*</span></label>
+            <select
+              id="llm-sa-org"
+              className="llm-select"
+              value={selectedOrgId}
+              onChange={(e) => setSelectedOrgId(e.target.value)}
+              disabled={busy}
+            >
+              {orgs.map((o) => <option key={o.id} value={String(o.id)}>{o.name}</option>)}
+            </select>
+          </div>
+        )}
+      </div>
+
+      {selectedOrgId && (
+        <>
+          {/* ── System Default panel ── */}
+          {!configLoading && !configError && (
+            <div className="llm-default-panel">
+              <div className="llm-default-info">
+                <span className="llm-default-label">System Default</span>
+                <span className="llm-chip llm-chip--system">Groq</span>
+                <span className="llm-default-model">{systemDefault?.model ?? "openai/gpt-oss-120b"}</span>
+                {isUsingDefault && <span className="llm-chip llm-chip--active">Active for {selectedOrgName}</span>}
+              </div>
+              {!isUsingDefault && (
+                <button
+                  className="llm-reset-btn"
+                  onClick={() => setConfirmReset(true)}
+                  disabled={busy}
+                  type="button"
+                >
+                  Use System Default (Groq)
+                </button>
+              )}
+              {isUsingDefault && (
+                <span style={{ fontSize: 12, color: "var(--color-muted)", fontStyle: "italic" }}>
+                  Using system default — no custom config needed.
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* ── Confirm reset dialog ── */}
+          {confirmReset && (
+            <div className="modal-backdrop" role="dialog" aria-modal="true">
+              <div className="modal" style={{ maxWidth: 420 }}>
+                <div className="modal-header">
+                  <h2 className="modal-title">Reset {selectedOrgName} to System Default?</h2>
+                </div>
+                <div className="modal-body">
+                  <p style={{ fontSize: 13.5, lineHeight: 1.55, color: "var(--color-text)", margin: 0 }}>
+                    This will remove the custom LLM configuration for <strong>{selectedOrgName}</strong>. The system will
+                    fall back to the default Groq provider. This action is recorded in the configuration history.
+                  </p>
+                  {resetError && <div className="llm-inline-error" role="alert" style={{ marginTop: 12 }}>{resetError}</div>}
+                </div>
+                <div className="modal-actions">
+                  <button className="btn-secondary" onClick={() => { setConfirmReset(false); setResetError(null); }} disabled={resetting}>Cancel</button>
+                  <button className="btn-primary" onClick={handleReset} disabled={resetting}>
+                    {resetting ? <><span className="spinner" style={{ width: 12, height: 12, marginRight: 6, borderTopColor: "#fff" }} />Resetting…</> : "Confirm Reset"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── Config loading / error ── */}
+          {configLoading && <div className="state-loading"><span className="spinner" />Loading configuration…</div>}
+          {!configLoading && configError && (
+            <div className="state-error" role="alert">
+              <strong>Could not load configuration.</strong><p>{configError}</p>
+              <button className="retry-btn" onClick={loadConfig}>Retry</button>
+            </div>
+          )}
+
+          {/* ── Current config status ── */}
+          {!configLoading && !configError && configured && config && (
+            <div className="llm-status-bar">
+              <span className="llm-status-label">Current ({selectedOrgName}):</span>
+              <strong>{llmProviderLabel(config.provider)}</strong>
+              <span className="llm-status-sep">·</span>
+              <span className="llm-status-model">{config.model}</span>
+              <LLMStatusChip status={config.verification_status} />
+              {config.is_enabled && <span className="llm-chip llm-chip--active">Active</span>}
+              {config.has_api_key && <span className="llm-chip llm-chip--key">API key configured</span>}
+            </div>
+          )}
+
+          {/* ── Configuration form ── */}
+          {!configLoading && !configError && (
+            <form onSubmit={handleSave} noValidate>
+              <div className="llm-section">
+                <h2 className="llm-section-title">Provider Configuration</h2>
+
+                {/* Provider + Model grid */}
+                <div className="llm-grid-2">
+                  <div className="form-field">
+                    <label htmlFor="llm-sa-provider">Provider <span className="required">*</span></label>
+                    <select
+                      id="llm-sa-provider"
+                      className="llm-select"
+                      value={provider}
+                      onChange={handleProviderChange}
+                      disabled={busy}
+                    >
+                      {LLM_PROVIDERS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                    </select>
+                  </div>
+
+                  <div className="form-field">
+                    <label>Model <span className="required">*</span></label>
+                    <SAModelSelector
+                      orgId={selectedOrgId}
+                      provider={provider}
+                      apiKey={apiKey}
+                      baseUrl={baseUrl}
+                      model={model}
+                      onChange={(v) => { setModel(v); markDirty(); }}
+                      savedConfig={config}
+                      disabled={busy}
+                    />
+                  </div>
+                </div>
+
+                {/* API Key */}
+                {providerDef.needsKey && (
+                  <div className="form-field">
+                    <label htmlFor="llm-sa-api-key">
+                      API Key {!providerDef.keyOptional && <span className="required">*</span>}
+                    </label>
+                    {config?.has_api_key && config?.provider === provider && (
+                      <div className="llm-key-status">
+                        <span className="llm-chip llm-chip--key">API key configured</span>
+                        <span className="llm-key-hint">Leave blank to keep existing. Enter a new key to replace it.</span>
+                      </div>
+                    )}
+                    <input
+                      id="llm-sa-api-key"
+                      type="password"
+                      placeholder={config?.has_api_key && config?.provider === provider ? "Enter new key to replace existing…" : "Enter your API key…"}
+                      value={apiKey}
+                      onChange={(e) => { setApiKey(e.target.value); markDirty(); }}
+                      disabled={busy}
+                      autoComplete="new-password"
+                    />
+                  </div>
+                )}
+
+                {/* Base URL */}
+                {providerDef.needsUrl && (
+                  <div className="form-field">
+                    <label htmlFor="llm-sa-base-url">
+                      Base URL {provider === "ollama" && <span className="required">*</span>}
+                    </label>
+                    <input
+                      id="llm-sa-base-url"
+                      type="url"
+                      placeholder={provider === "ollama" ? "http://localhost:11434" : "https://your-endpoint/v1"}
+                      value={baseUrl}
+                      onChange={(e) => { setBaseUrl(e.target.value); markDirty(); }}
+                      disabled={busy}
+                      autoComplete="off"
+                    />
+                  </div>
+                )}
+
+                {/* Custom optional key */}
+                {provider === "custom" && (
+                  <div className="form-field">
+                    <label htmlFor="llm-sa-custom-key">API Key <span className="field-hint">(optional)</span></label>
+                    {config?.has_api_key && config?.provider === "custom" && (
+                      <div className="llm-key-status">
+                        <span className="llm-chip llm-chip--key">API key configured</span>
+                        <span className="llm-key-hint">Leave blank to keep existing. Enter a new key to replace it.</span>
+                      </div>
+                    )}
+                    <input
+                      id="llm-sa-custom-key"
+                      type="password"
+                      placeholder="Leave blank if not required…"
+                      value={apiKey}
+                      onChange={(e) => { setApiKey(e.target.value); markDirty(); }}
+                      disabled={busy}
+                      autoComplete="new-password"
+                    />
+                  </div>
+                )}
+
+                {/* Reason (optional) */}
+                <div className="form-field">
+                  <label htmlFor="llm-sa-reason">
+                    Reason <span className="field-hint">(optional)</span>
+                  </label>
+                  <textarea
+                    id="llm-sa-reason"
+                    className="llm-reason-input"
+                    placeholder="Enter why you are making this configuration change…"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    maxLength={500}
+                    rows={2}
+                    disabled={busy}
+                  />
+                  {reason.length > 0 && (
+                    <span className="llm-reason-counter">{reason.length}/500</span>
+                  )}
+                </div>
+              </div>
+
+              {/* ── Verify + Save side-by-side ── */}
+              <div className="llm-actions-row">
+                <div className="llm-action-cell">
+                  <p className="llm-action-cell-title">Verify Connection</p>
+                  <p className="llm-action-cell-desc">Test the configuration before saving.</p>
+                  {verifyError && <div className="llm-inline-error" role="alert">{verifyError}</div>}
+                  {verifyResult && (
+                    <div className={`llm-verify-result llm-verify-result--${verifyResult.status}`} role="status">
+                      {verifyResult.status === "verified" ? (
+                        <><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Verified.{verifyResult.model && <span className="llm-verify-model"> {verifyResult.model}</span>}</>
+                      ) : (
+                        <><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>{saFriendlyVerifyMessage(verifyResult)}</>
+                      )}
+                    </div>
+                  )}
+                  <button type="button" className="btn-secondary" onClick={handleVerify} disabled={busy}>
+                    {verifying ? <><span className="spinner" style={{ width: 12, height: 12, marginRight: 6 }} />Verifying…</> : "Verify Connection"}
+                  </button>
+                </div>
+
+                <div className="llm-action-cell">
+                  <p className="llm-action-cell-title">Save Configuration</p>
+                  <p className="llm-action-cell-desc">
+                    Saving activates the configuration for {selectedOrgName}.
+                    {configured && " This replaces the existing configuration."}
+                  </p>
+                  {saveError && <div className="llm-inline-error" role="alert">{saveError}</div>}
+                  {saveSuccess && <div className="llm-inline-success" role="status">{saveSuccess}</div>}
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    <button type="submit" className="btn-primary" disabled={busy || verifyFailed} aria-label="Save and activate LLM configuration">
+                      {saving ? <><span className="spinner" style={{ width: 12, height: 12, marginRight: 6, borderTopColor: "#fff" }} />Saving…</> : configured ? "Update Configuration" : "Save & Activate"}
+                    </button>
+                    {!verifiedOk && !verifyFailed && !saving && <span className="llm-save-hint">Tip: verify first.</span>}
+                    {verifyFailed && !saving && (
+                      <span className="llm-save-hint" style={{ color: "var(--color-accent)" }}>
+                        Verification failed — fix the issue and verify again before saving.
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* ── History ── */}
+          <div className="llm-section llm-section--history">
+            <div className="llm-history-header">
+              <h2 className="llm-section-title">Configuration History</h2>
+              <button className="action-btn" onClick={loadHistory} disabled={historyLoading} aria-label="Refresh history">Refresh</button>
+            </div>
+            {historyLoading && <div className="state-loading"><span className="spinner" />Loading history…</div>}
+            {!historyLoading && historyError && (
+              <div className="state-error" role="alert">
+                <strong>Could not load history.</strong><p>{historyError}</p>
+                <button className="retry-btn" onClick={loadHistory}>Retry</button>
+              </div>
+            )}
+            {!historyLoading && !historyError && history.length === 0 && (
+              <div className="table-empty"><p>No configuration history yet.</p></div>
+            )}
+            {!historyLoading && !historyError && history.length > 0 && (
+              <div className="table-wrapper">
+                <table className="data-table" aria-label="LLM configuration history">
+                  <thead>
+                    <tr>
+                      <th>Date &amp; Time</th><th>Changed By</th><th>Change</th>
+                      <th>Previous</th><th>New</th><th>Status</th><th>Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {history.map((h) => {
+                      const prev = h.previous_config;
+                      const next = h.new_config;
+                      return (
+                        <tr key={h.id}>
+                          <td className="cell-id" style={{ whiteSpace: "nowrap" }}>{formatLLMDateTime(h.created_at)}</td>
+                          <td><span className="llm-role-pill">{h.changed_by_role ?? "—"}</span></td>
+                          <td><span className="llm-change-type">{h.change_type ?? "—"}</span></td>
+                          <td className="cell-description">
+                            {prev ? <><strong>{llmProviderLabel(prev.provider)}</strong> · {prev.model ?? "—"}</> : <span className="cell-empty">—</span>}
+                          </td>
+                          <td className="cell-description">
+                            {next ? <><strong>{llmProviderLabel(next.provider)}</strong> · {next.model ?? "—"}</> : <span className="cell-empty">—</span>}
+                          </td>
+                          <td><LLMStatusChip status={h.verification_status} /></td>
+                          <td className="cell-description">{h.reason ?? <span className="cell-empty">—</span>}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+// ═══════════════════════════════════════════════════════════════════════════
 // APP ROOT
 // ═══════════════════════════════════════════════════════════════════════════
 function AppRoutes() {
@@ -1117,6 +1839,7 @@ function AppRoutes() {
         {path.startsWith("/super-admin/org-skill-review")       && <OrgSkillReviewPage />}
         {path.startsWith("/super-admin/normalization-history")  && <NormalizationHistoryPage />}
         {path.startsWith("/super-admin/unresolved-skills")      && <UnresolvedSkillsPage />}
+        {path.startsWith("/super-admin/llm-config")             && <SALLMConfigPage />}
       </Layout>
     </RequireAuth>
   );

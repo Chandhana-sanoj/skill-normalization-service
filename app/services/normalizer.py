@@ -1,10 +1,8 @@
 """Skill normalizer: exact match, embedding fallback, and unresolved storage."""
-
+import logging
 import re
 
-import logging
-
-from app.services.groq_skill_suggester import GroqSkillSuggester
+from app.services.llm.runtime import OrganizationLLMService
 from app.services.duplicate_checker import check_duplicates
 
 _logger = logging.getLogger(__name__)
@@ -221,32 +219,35 @@ class SkillNormalizer:
 
         # Generate and persist an LLM suggestion.
         try:
-            suggester = GroqSkillSuggester()
+            llm_service = OrganizationLLMService()
+            suggester = llm_service.get_provider(self.organization_id)
 
-            suggestion = suggester.suggest(
-                raw_skill=skill_name,
-            )
+            if suggester:
+                suggestion = suggester.suggest(
+                    raw_skill=skill_name,
+                )
 
-            duplicate_check = check_duplicates(
-                suggestion=suggestion,
-                canonical_map=self.canonical_map,
-                alias_map=self.alias_map,
-                aliases_by_canonical=self.aliases_by_canonical,
-            )
+                duplicate_check = check_duplicates(
+                    suggestion=suggestion,
+                    canonical_map=self.canonical_map,
+                    alias_map=self.alias_map,
+                    aliases_by_canonical=self.aliases_by_canonical,
+                )
 
-            suggestion["duplicate_check"] = duplicate_check
+                suggestion["duplicate_check"] = duplicate_check
 
-            self.unresolved_repository.save_suggestion(
-                organization_id=self.organization_id,
-                unresolved_id=unresolved_id,
-                suggestion=suggestion,
-            )
+                self.unresolved_repository.save_suggestion(
+                    organization_id=self.organization_id,
+                    unresolved_id=unresolved_id,
+                    suggestion=suggestion,
+                )
 
         except Exception:
             _logger.exception(
                 "Failed to generate LLM suggestion for unresolved skill: %s",
                 cleaned_input,
             )
+
 
         return self._build_result(
             cleaned_input,

@@ -25,7 +25,8 @@ from app.repositories.canonical_skill_repository import (
     CanonicalSkillRepository,
 )
 from app.services.vector_search import VectorSearcher
-
+from app.api.routes.llm_config import org_router as llm_org_router
+from app.api.routes.llm_config import super_admin_router as llm_super_admin_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -74,6 +75,9 @@ app.include_router(catalog_router)
 app.include_router(users_router)
 app.include_router(super_admin_auth_router)
 app.include_router(super_admin_router)
+app.include_router(llm_org_router)
+app.include_router(llm_super_admin_router)
+
 @app.get("/health")
 def health_check():
     """Check whether the API is running."""

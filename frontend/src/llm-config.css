@@ -1,0 +1,574 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   LLM CONFIGURATION PAGE  –  compact redesign
+   Shared design tokens from App.css / SuperAdmin.css apply throughout.
+══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── Status bar (current active config) ───────────────────────────────────── */
+
+.llm-status-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+  padding: 10px 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+
+.llm-status-label {
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin-right: 4px;
+}
+
+.llm-status-sep { color: var(--color-muted); }
+
+.llm-status-model {
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.llm-status-none {
+  color: var(--color-muted);
+  font-style: italic;
+  font-size: 13px;
+}
+
+/* ── System Default panel ─────────────────────────────────────────────────── */
+
+.llm-default-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding: 14px 18px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+}
+
+.llm-default-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13.5px;
+}
+
+.llm-default-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--color-muted);
+}
+
+.llm-default-model {
+  font-size: 13px;
+  color: var(--color-muted);
+  font-family: 'JetBrains Mono', 'Fira Mono', monospace;
+}
+
+.llm-chip--system {
+  background: rgb(37 99 235 / 10%);
+  color: #1d4ed8;
+}
+
+/* ── Section blocks ───────────────────────────────────────────────────────── */
+
+.llm-section {
+  margin-bottom: 20px;
+  padding: 20px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+
+.llm-section-title {
+  margin: 0 0 4px;
+  font-family: 'Manrope', sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  color: var(--color-text);
+}
+
+.llm-section-desc {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: var(--color-muted);
+  line-height: 1.5;
+}
+
+.llm-section--history {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin-bottom: 40px;
+}
+
+/* ── Two-column provider + model grid ─────────────────────────────────────── */
+
+.llm-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.llm-grid-2 .form-field {
+  margin-top: 0;
+}
+
+/* ── Form fields ──────────────────────────────────────────────────────────── */
+
+.llm-section .form-field {
+  margin-top: 14px;
+}
+
+/* ── Select (provider / org dropdowns) ────────────────────────────────────── */
+
+.llm-select {
+  width: 100%;
+  height: 38px;
+  padding: 0 30px 0 10px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-soft);
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: var(--color-text);
+  cursor: pointer;
+  outline: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a59b8e' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.llm-select:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px rgb(198 93 50 / 10%);
+}
+
+.llm-select:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* ── Model dropdown wrapper ───────────────────────────────────────────────── */
+
+.llm-model-wrapper {
+  position: relative;
+}
+
+.llm-model-search {
+  width: 100%;
+  height: 38px;
+  padding: 0 32px 0 10px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-soft);
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: var(--color-text);
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.llm-model-search:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px rgb(198 93 50 / 10%);
+}
+
+.llm-model-search:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.llm-model-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 10%);
+  z-index: 100;
+}
+
+.llm-model-option {
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--color-text);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.llm-model-option:hover,
+.llm-model-option--active {
+  background: var(--color-bg);
+}
+
+.llm-model-option-id {
+  font-size: 11px;
+  color: var(--color-muted);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.llm-model-no-results {
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: var(--color-muted);
+  font-style: italic;
+}
+
+.llm-model-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-muted);
+  margin-top: 4px;
+  min-height: 18px;
+}
+
+.llm-model-refresh {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 12px;
+  color: var(--color-accent);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.llm-model-refresh:hover { opacity: 0.75; }
+.llm-model-refresh:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* ── API key status ───────────────────────────────────────────────────────── */
+
+.llm-key-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+
+.llm-key-hint {
+  font-size: 12px;
+  color: var(--color-muted);
+  font-style: italic;
+}
+
+/* ── Chips (status badges) ────────────────────────────────────────────────── */
+
+.llm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+
+.llm-chip--verified   { background: rgb(34 139 34 / 10%); color: #1a6b1a; }
+.llm-chip--unverified { background: rgb(210 140 0 / 12%); color: #7a5200; }
+.llm-chip--failed     { background: rgb(198 50 50 / 10%); color: #9b2020; }
+.llm-chip--active     { background: rgb(37 99 235 / 10%); color: #1d4ed8; }
+.llm-chip--key        { background: rgb(28 27 25 / 7%);   color: var(--color-muted); }
+.llm-chip--system     { background: rgb(37 99 235 / 10%); color: #1d4ed8; }
+
+/* ── Inline error / success ───────────────────────────────────────────────── */
+
+.llm-inline-error {
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  background: #fff8f5;
+  border: 1px solid #f5cfc3;
+  border-radius: 8px;
+  color: #7a3520;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.llm-inline-success {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  background: #f0faf3;
+  border: 1px solid #a8d5b5;
+  border-radius: 8px;
+  color: #1e6b3a;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* ── Verify result banner ─────────────────────────────────────────────────── */
+
+.llm-verify-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.llm-verify-result--verified {
+  background: #f0faf3;
+  border: 1px solid #a8d5b5;
+  color: #1e6b3a;
+}
+
+.llm-verify-result--failed,
+.llm-verify-result--error,
+.llm-verify-result--unavailable,
+.llm-verify-result--invalid,
+.llm-verify-result--unable_to_verify {
+  background: #fff8f5;
+  border: 1px solid #f5cfc3;
+  color: #7a3520;
+}
+
+.llm-verify-model {
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+/* ── Actions row: Verify + Save side by side ──────────────────────────────── */
+
+.llm-actions-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.llm-action-cell {
+  padding: 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.llm-action-cell-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text);
+  margin: 0;
+}
+
+.llm-action-cell-desc {
+  font-size: 12px;
+  color: var(--color-muted);
+  line-height: 1.45;
+  margin: 0;
+}
+
+.llm-save-hint {
+  font-size: 12px;
+  color: var(--color-muted);
+  font-style: italic;
+}
+
+/* ── History header ───────────────────────────────────────────────────────── */
+
+.llm-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.llm-history-header .llm-section-title { margin: 0; }
+
+/* ── Role pill in history table ───────────────────────────────────────────── */
+
+.llm-role-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  background: rgb(198 93 50 / 9%);
+  color: var(--color-accent-dark);
+  white-space: nowrap;
+}
+
+.llm-change-type {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+/* ── Reset button ─────────────────────────────────────────────────────────── */
+
+.llm-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-surface);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-muted);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+  white-space: nowrap;
+}
+
+.llm-reset-btn:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.llm-reset-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ── field-hint ───────────────────────────────────────────────────────────── */
+
+.field-hint {
+  display: block;
+  font-size: 11.5px;
+  color: var(--color-muted);
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
+/* ── Responsive ───────────────────────────────────────────────────────────── */
+
+@media (max-width: 700px) {
+  .llm-section { padding: 16px 14px; }
+  .llm-select  { max-width: 100%; }
+  .llm-status-bar { flex-direction: column; align-items: flex-start; }
+  .llm-grid-2 { grid-template-columns: 1fr; }
+  .llm-actions-row { grid-template-columns: 1fr; }
+  .llm-default-panel { flex-direction: column; align-items: flex-start; }
+}
+
+/* ── Model status badges ───────────────────────────────────────────────────── */
+
+/* Row inside a dropdown option: name on the left, badges on the right */
+.llm-model-option-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.llm-model-option-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* Compact pill badges for model lifecycle and compatibility status */
+.llm-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 16px;
+  white-space: nowrap;
+  text-transform: uppercase;
+}
+
+.llm-badge--preview {
+  background: rgba(234, 179, 8, 0.12);
+  color: #92680a;
+  border: 1px solid rgba(234, 179, 8, 0.3);
+}
+
+.llm-badge--deprecated {
+  background: rgba(239, 68, 68, 0.1);
+  color: #b91c1c;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+}
+
+.llm-badge--unknown {
+  background: rgba(100, 116, 139, 0.1);
+  color: #475569;
+  border: 1px solid rgba(100, 116, 139, 0.2);
+}
+
+/* Dark-mode overrides */
+@media (prefers-color-scheme: dark) {
+  .llm-badge--preview    { background: rgba(234, 179, 8, 0.15); color: #fbbf24; border-color: rgba(234, 179, 8, 0.25); }
+  .llm-badge--deprecated { background: rgba(239, 68, 68, 0.15); color: #f87171; border-color: rgba(239, 68, 68, 0.25); }
+  .llm-badge--unknown    { background: rgba(148, 163, 184, 0.1); color: #94a3b8; border-color: rgba(148, 163, 184, 0.15); }
+}
+/* ── Reason field ─────────────────────────────────────────────────────────── */
+.llm-reason-input {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border, #d1d5db);
+  border-radius: 6px;
+  background: var(--color-input-bg, #fff);
+  color: var(--color-text, #111827);
+  font-size: 13.5px;
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 54px;
+  box-sizing: border-box;
+  font-family: inherit;
+  transition: border-color 0.15s;
+}
+
+.llm-reason-input:focus {
+  outline: none;
+  border-color: var(--color-accent, #f97316);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent, #f97316) 15%, transparent);
+}
+
+.llm-reason-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.llm-reason-counter {
+  display: block;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--color-muted, #6b7280);
+  margin-top: 3px;
+  line-height: 1;
+}
+
+@media (prefers-color-scheme: dark) {
+  .llm-reason-input {
+    background: var(--color-input-bg, #1f2937);
+    border-color: var(--color-border, #374151);
+    color: var(--color-text, #f9fafb);
+  }
+}
