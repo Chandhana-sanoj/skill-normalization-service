@@ -222,8 +222,6 @@ class OrganizationRepository:
 
         """
 
-
-
         with psycopg.connect(**self.db_config) as conn:
 
             with conn.cursor() as cur:
@@ -231,3 +229,21 @@ class OrganizationRepository:
                 cur.execute(query, (organization_id,))
 
                 return cur.fetchone() is not None
+
+    def is_active(self, organization_id: int) -> bool:
+        query = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM organization
+                WHERE id = %s
+                  AND is_active = TRUE
+                  AND deleted_at IS NULL
+            );
+        """
+
+        with psycopg.connect(**self.db_config) as conn:
+            with conn.cursor() as cur:
+                cur.execute(query, (organization_id,))
+                result = cur.fetchone()
+
+        return bool(result[0])
