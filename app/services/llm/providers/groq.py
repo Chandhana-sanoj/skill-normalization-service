@@ -90,8 +90,38 @@ class GroqProvider(BaseLLMProvider):
                 "Groq returned an invalid response format."
             ) from exc
 
+    # Model ID segments that identify non-chat models on Groq.
+    # Groq exposes transcription, guard and tool-call-only models alongside
+    # chat models in the same list.  We exclude them by ID substring.
+    # Note: "vision" was removed — Groq vision models (e.g. llama-3.2-11b-vision-preview)
+    # are multimodal chat models that accept text messages and return text.
+    # Blocking them by the "vision" segment would be a false negative.
+    #
+    # "canopylabs" — speech-synthesis / TTS models (e.g. orpheus-v1-english,
+    #   orpheus-arabic-saudi); they do not support chat/completion for text tasks.
+    _NON_CHAT_SEGMENTS: frozenset[str] = frozenset(
+        {"whisper", "tts", "guard", "embedding", "embed", "canopylabs"}
+    )
+
+    # Groq does not expose a "preview" flag, but model IDs containing these
+    # segments are known Groq preview / experimental releases.
+    _PREVIEW_SEGMENTS: frozenset[str] = frozenset({"preview", "experimental", "beta"})
+
     def list_models(self) -> list[dict]:
-        """Fetch available models from Groq."""
+        """Fetch active chat/completion models from Groq with lifecycle metadata.
+
+        Groq's /openai/v1/models response includes:
+        - ``active`` (bool): False → model is deactivated; absent/True → available.
+        - ``context_window`` (int): context window size.
+
+        Groq does not expose a formal preview/stable flag in the API, but model
+        IDs containing "preview" or "beta" are treated as preview lifecycle.
+
+        All active Groq chat models support ``response_format: {type: json_object}``
+        (Groq documents this for LLaMA and Mixtral variants), so json_mode is
+        set to True for all models that pass the filter.
+        """
+        from app.services.llm.model_status import ModelInfo
 
         try:
             response = httpx.get(
@@ -105,16 +135,41 @@ class GroqProvider(BaseLLMProvider):
             response.raise_for_status()
 
             data = response.json()
+            result = []
 
-            return [
-                {
-                    "id": model["id"],
-                    "name": model["id"],
-                    "provider": "groq",
-                }
-                for model in data.get("data", [])
-                if model.get("id")
-            ]
+            for model in data.get("data", []):
+                model_id: str = model.get("id", "")
+                if not model_id:
+                    continue
+
+                # Respect explicit active=False — these are deactivated models.
+                if model.get("active") is False:
+                    continue
+
+                # Exclude non-chat model families by ID segment.
+                id_lower = model_id.lower()
+                if any(seg in id_lower for seg in self._NON_CHAT_SEGMENTS):
+                    continue
+
+                # Determine lifecycle.
+                # active=True → available; active absent (None) → available
+                # (conservative: Groq does not mark every model active=True).
+                # Models with "preview"/"beta" in the ID → preview lifecycle.
+                is_preview = any(seg in id_lower for seg in self._PREVIEW_SEGMENTS)
+                lifecycle = "preview" if is_preview else "available"
+
+                info = ModelInfo(
+                    id=model_id,
+                    name=model_id,
+                    provider="groq",
+                    lifecycle=lifecycle,
+                    # Groq documents json_object mode for all current chat models.
+                    compatibility="compatible",
+                    json_mode=True,
+                )
+                result.append(info.to_dict())
+
+            return result
 
         except httpx.HTTPStatusError as exc:
             raise RuntimeError(

@@ -98,8 +98,119 @@ class OpenAIProvider(BaseLLMProvider):
             ) from exc
 
 
+    # ── Model filtering helpers ──────────────────────────────────────────────
+    # OpenAI's /v1/models endpoint returns every fine-tunable, embedding,
+    # audio, image and legacy model in a flat list with no capability field.
+    # The only lifecycle signal it exposes is ``shutdown_date`` (string or null).
+    # We use well-known ID naming conventions to separate chat/completion models
+    # from non-chat models.  This is intentionally conservative:
+    # - Only IDs that match a known chat prefix are kept.
+    # - Everything else is excluded rather than risking non-chat model noise.
+
+    # Prefixes whose models are known to support chat/completions.
+    _CHAT_PREFIXES: tuple[str, ...] = (
+        "gpt-",
+        "o1-",
+        "o3-",
+        "o4-",
+        "chatgpt-",
+    )
+
+    # Exact model IDs for the o-series that have no dash suffix (e.g. bare "o3").
+    _EXACT_CHAT_IDS: frozenset[str] = frozenset({"o1", "o3", "o4"})
+
+    # Substrings that definitively mark a model as non-chat regardless of prefix.
+    #
+    # "whisper"    — speech-to-text transcription; not a chat model.
+    # "tts"        — text-to-speech synthesis; not a chat model.
+    # "dall-e"     — image generation; not a chat model.
+    # "text-embedding" / "embedding" — vector embedding models.
+    # "babbage" / "davinci" / "curie" — legacy GPT-3 completion models.
+    # "moderation" — content moderation classifiers (omni-moderation-*).
+    # "realtime"   — gpt-4o-realtime-* uses the WebSocket Realtime API, not
+    #                /v1/chat/completions, and does not support json_object mode.
+    #
+    # NOT included: "audio" — gpt-4o-audio-preview operates through the standard
+    # /v1/chat/completions endpoint and supports response_format json_object for
+    # text output.  It is a valid multimodal chat model for Skillbase's use case.
+    #
+    # NOT included: "instruct" — removed previously; a future gpt-4-instruct
+    # would be a false negative.  Legacy text-davinci-instruct is blocked by
+    # "davinci".
+    # NOT included: "ada" — text-embedding-ada-002 is blocked by "text-embedding".
+    _NON_CHAT_SEGMENTS: frozenset[str] = frozenset(
+        {
+            "whisper",
+            "tts",
+            "dall-e",
+            "text-embedding",
+            "embedding",
+            "babbage",
+            "davinci",
+            "curie",
+            "moderation",
+            "realtime",
+        }
+    )
+
+    # Models whose IDs contain these segments are labelled preview lifecycle.
+    _PREVIEW_SEGMENTS: frozenset[str] = frozenset({"preview", "beta"})
+
+    @classmethod
+    def _is_chat_model(cls, model_id: str) -> bool:
+        """Return True only if the model ID is a known chat/completions model."""
+        lower = model_id.lower()
+        # Reject anything that contains a non-chat segment first.
+        if any(seg in lower for seg in cls._NON_CHAT_SEGMENTS):
+            return False
+        # Accept exact o-series IDs (bare "o1", "o3", "o4") or prefix matches.
+        return lower in cls._EXACT_CHAT_IDS or any(
+            lower.startswith(prefix) for prefix in cls._CHAT_PREFIXES
+        )
+
+    @staticmethod
+    def _lifecycle_from_model(id_lower: str, shutdown_date: str | None) -> str:
+        """Derive the lifecycle status for a model that passed the chat filter.
+
+        Priority order:
+        1. ``shutdown_date`` non-null → "deprecated"  (official API signal).
+        2. ID contains a preview/beta segment → "preview".
+        3. Otherwise → "available".
+        """
+        if shutdown_date is not None:
+            return "deprecated"
+        if any(seg in id_lower for seg in OpenAIProvider._PREVIEW_SEGMENTS):
+            return "preview"
+        return "available"
+
     def list_models(self) -> list[dict]:
-        """Fetch available models from OpenAI."""
+        """Fetch chat/completion models from OpenAI with lifecycle metadata.
+
+        The /v1/models endpoint exposes no capability metadata, so we filter
+        by well-established OpenAI model ID naming conventions.
+
+        Available metadata used
+        -----------------------
+        ``id``            Model identifier — drives prefix/segment filtering.
+        ``shutdown_date`` String or null.  Non-null means OpenAI has officially
+                          announced end-of-life; we set lifecycle="deprecated".
+                          Models with a shutdown_date are still included so the
+                          admin can see them and migrate off them deliberately.
+
+        Lifecycle
+        ---------
+        - lifecycle="deprecated" when shutdown_date is non-null (official signal).
+        - lifecycle="preview"    when the ID contains "preview" or "beta".
+        - lifecycle="available"  otherwise.
+
+        Compatibility
+        -------------
+        All current gpt-4+ and o-series models support json_object mode.
+        We set compatibility="compatible" and json_mode=True for all models that
+        pass the filter, since the prefix whitelist already restricts to current
+        chat families.
+        """
+        from app.services.llm.model_status import ModelInfo
 
         try:
             response = httpx.get(
@@ -113,15 +224,30 @@ class OpenAIProvider(BaseLLMProvider):
             response.raise_for_status()
             data = response.json()
 
-            return [
-                {
-                    "id": model["id"],
-                    "name": model["id"],
-                    "provider": "openai",
-                }
-                for model in data.get("data", [])
-                if model.get("id")
-            ]
+            result = []
+            for model in data.get("data", []):
+                model_id = model.get("id")
+                if not model_id or not self._is_chat_model(model_id):
+                    continue
+
+                # shutdown_date is exposed by the API when OpenAI has officially
+                # announced end-of-life for the model.  None means no announced EOL.
+                shutdown_date = model.get("shutdown_date")
+                lifecycle = self._lifecycle_from_model(model_id.lower(), shutdown_date)
+
+                info = ModelInfo(
+                    id=model_id,
+                    name=model_id,
+                    provider="openai",
+                    lifecycle=lifecycle,
+                    deprecated_at=shutdown_date if isinstance(shutdown_date, str) else None,
+                    # All current OpenAI chat families support json_object mode.
+                    compatibility="compatible",
+                    json_mode=True,
+                )
+                result.append(info.to_dict())
+
+            return result
 
         except httpx.HTTPStatusError as exc:
             raise RuntimeError(

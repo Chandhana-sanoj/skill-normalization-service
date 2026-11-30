@@ -9,7 +9,13 @@ from app.services.llm.providers.custom import CustomProvider
 from app.services.llm.providers.groq import ALLOWED_CATEGORIES
 
 
-def test_custom_provider_initialization():
+_MOCK_GETADDRINFO = lambda *args, **kwargs: [
+    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
+]
+
+
+def test_custom_provider_initialization(monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo", _MOCK_GETADDRINFO)
     provider = CustomProvider(
         api_key="test-key",
         model="test-model",
@@ -38,7 +44,8 @@ def test_custom_provider_requires_base_url():
         )
 
 
-def test_custom_provider_empty_skill():
+def test_custom_provider_empty_skill(monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo", _MOCK_GETADDRINFO)
     provider = CustomProvider(
         api_key="test-key",
         model="test-model",
@@ -82,6 +89,7 @@ def test_custom_provider_success(monkeypatch):
         "app.services.llm.providers.custom.httpx.post",
         mock_post,
     )
+    monkeypatch.setattr(socket, "getaddrinfo", _MOCK_GETADDRINFO)
 
     provider = CustomProvider(
         api_key="test-key",
@@ -117,6 +125,7 @@ def test_custom_provider_invalid_json(monkeypatch):
         "app.services.llm.providers.custom.httpx.post",
         mock_post,
     )
+    monkeypatch.setattr(socket, "getaddrinfo", _MOCK_GETADDRINFO)
 
     provider = CustomProvider(
         api_key="test-key",

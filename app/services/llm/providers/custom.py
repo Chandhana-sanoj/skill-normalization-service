@@ -87,10 +87,98 @@ class CustomProvider(BaseLLMProvider):
                 "Custom provider returned invalid JSON."
             ) from exc
 
-    def list_models(self) -> list[dict]:
-        """Fetch available models from a custom OpenAI-compatible endpoint."""
-        import httpx
+    # Substrings in model IDs that reliably indicate non-chat models on
+    # OpenAI-compatible endpoints.  These patterns are common across LM Studio,
+    # vLLM, Ollama's OpenAI proxy, LocalAI and other compatible servers.
+    # Note: "image" was removed — it was too broad and would exclude multimodal
+    # chat models (e.g. meta-llama-3.2-11b-image-text) that ARE chat-capable.
+    # Image generation models are already excluded by "dall-e" and "dall_e".
+    # "vision-only" is kept as a precise exclusion for vision-only pipelines.
+    _NON_CHAT_SEGMENTS: frozenset[str] = frozenset(
+        {
+            "embed",
+            "embedding",
+            "tts",
+            "whisper",
+            "dall-e",
+            "dall_e",
+            "vision-only",
+            "moderation",
+            "rerank",
+            "reranker",
+            "classifier",
+            "colbert",
+        }
+    )
 
+    @classmethod
+    def _classify(cls, item: dict) -> dict | None:
+        """Return a ModelInfo-compatible dict or None if the model should be excluded.
+
+        Filtering strategy for custom OpenAI-compatible endpoints:
+
+        1. If the item's ``object`` field is present and not ``"model"``,
+           exclude it — the endpoint returned a non-model object.
+        2. Exclude IDs containing well-known non-chat segments.
+        3. Where capability cannot be confirmed from metadata, include the
+           model and set lifecycle/compatibility/json_mode to reflect the
+           uncertainty clearly.
+
+        Lifecycle:
+        - Custom endpoints do not expose lifecycle metadata.
+        - lifecycle is always "unknown" — we cannot know if the deployment
+          is current, preview or deprecated.
+
+        Compatibility:
+        - object == "model" → capability_confirmed from the OpenAI-compatible
+          API convention.  json_mode=True (the endpoint follows OpenAI spec).
+        - object absent → capability_unknown: we cannot confirm JSON mode
+          support.  json_mode=None; compatibility="unknown".
+        """
+        from app.services.llm.model_status import ModelInfo
+
+        model_id: str = item.get("id", "")
+        if not model_id:
+            return None
+
+        # Step 1: exclude non-model objects where `object` is present.
+        obj_field = item.get("object")
+        if obj_field is not None and obj_field != "model":
+            return None
+
+        # Step 2: exclude known non-chat patterns.
+        id_lower = model_id.lower()
+        if any(seg in id_lower for seg in cls._NON_CHAT_SEGMENTS):
+            return None
+
+        # Step 3: set status based on metadata availability.
+        capability_confirmed = obj_field == "model"
+
+        info = ModelInfo(
+            id=model_id,
+            name=item.get("name", model_id),
+            provider="custom",
+            # Custom endpoints expose no lifecycle information.
+            lifecycle="unknown",
+            compatibility="compatible" if capability_confirmed else "unknown",
+            # json_object mode is part of the OpenAI-compatible spec; confirmed
+            # only when the endpoint explicitly returns object="model".
+            json_mode=True if capability_confirmed else None,
+        )
+        # Preserve internal flag for route-layer stripping decision.
+        d = info.to_dict()
+        d["_capability_confirmed"] = capability_confirmed
+        return d
+
+    def list_models(self) -> list[dict]:
+        """Fetch available models from a custom OpenAI-compatible endpoint.
+
+        Custom endpoints vary widely in the metadata they expose.  We apply
+        a best-effort filter using the ``object`` field (OpenAI convention)
+        and known non-chat model ID patterns.  Models whose capability cannot
+        be confirmed are still returned with lifecycle="unknown" and
+        compatibility="unknown".
+        """
         headers = {}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -109,15 +197,17 @@ class CustomProvider(BaseLLMProvider):
             if not isinstance(models, list):
                 raise RuntimeError("Invalid model list response.")
 
-            return [
-                {
-                    "id": item["id"],
-                    "name": item.get("name", item["id"]),
-                    "provider": "custom",
-                }
-                for item in models
-                if isinstance(item, dict) and item.get("id")
-            ]
+            result = []
+            for item in models:
+                if not isinstance(item, dict):
+                    continue
+                classified = self._classify(item)
+                if classified is not None:
+                    # Strip the internal helper flag before returning.
+                    classified.pop("_capability_confirmed", None)
+                    result.append(classified)
+
+            return result
 
         except httpx.HTTPStatusError:
             raise RuntimeError("Custom provider rejected the model list request.") from None

@@ -97,8 +97,39 @@ class AnthropicProvider(BaseLLMProvider):
             ) from exc
 
 
+    # Anthropic's /v1/models endpoint already returns only Claude chat models,
+    # but it may include older deprecated generations.  We exclude model IDs
+    # that contain known deprecated Claude sub-family identifiers.
+    # Using "claude-2" (without .0/.1 suffix) covers all three variants:
+    # bare "claude-2", "claude-2.0", and "claude-2.1" via substring match.
+    _DEPRECATED_SEGMENTS: frozenset[str] = frozenset(
+        {
+            "claude-1",
+            "claude-instant",
+            "claude-2",   # subsumes claude-2.0, claude-2.1, and bare claude-2
+        }
+    )
+
     def list_models(self) -> list[dict]:
-        """Fetch available models from Anthropic."""
+        """Fetch available Claude chat models from Anthropic with lifecycle metadata.
+
+        The Anthropic /v1/models endpoint returns objects with:
+        - ``id``: model identifier (e.g. ``"claude-opus-4-5"``).
+        - ``display_name``: human-readable name.
+        - ``type``: always ``"model"`` for model objects.
+
+        The endpoint returns only currently-available models; it does not
+        expose a deprecated flag.  We additionally exclude older Claude
+        generations (Claude 1, Claude Instant, Claude 2.x) which are no
+        longer recommended for new workloads.
+
+        Anthropic's Messages API does not use json_object mode — structured
+        output is requested via system prompt and the response is parsed as
+        free-text JSON.  json_mode is therefore False for all Anthropic models;
+        but they remain fully compatible because Skillbase parses free-text JSON
+        from the content block and validate_suggestion enforces the schema.
+        """
+        from app.services.llm.model_status import ModelInfo
 
         try:
             response = httpx.get(
@@ -114,15 +145,37 @@ class AnthropicProvider(BaseLLMProvider):
             response.raise_for_status()
             data = response.json()
 
-            return [
-                {
-                    "id": model["id"],
-                    "name": model.get("display_name", model["id"]),
-                    "provider": "anthropic",
-                }
-                for model in data.get("data", [])
-                if model.get("id")
-            ]
+            result = []
+            for model in data.get("data", []):
+                model_id: str = model.get("id", "")
+                if not model_id:
+                    continue
+
+                # Only include proper model objects (skip non-model entries).
+                if model.get("type") not in (None, "model"):
+                    continue
+
+                # Exclude known deprecated Claude generations.
+                id_lower = model_id.lower()
+                if any(seg in id_lower for seg in self._DEPRECATED_SEGMENTS):
+                    continue
+
+                # Anthropic does not expose a preview/stable flag in the API.
+                # All models returned here are production-available.
+                # (The endpoint only lists currently available models.)
+                info = ModelInfo(
+                    id=model_id,
+                    name=model.get("display_name", model_id),
+                    provider="anthropic",
+                    lifecycle="available",
+                    # Anthropic uses free-text JSON parsing, not a json_object mode.
+                    # The model IS compatible with Skillbase's approach.
+                    compatibility="compatible",
+                    json_mode=False,  # no structured-output param; uses prompt
+                )
+                result.append(info.to_dict())
+
+            return result
 
         except httpx.HTTPStatusError as exc:
             raise RuntimeError(

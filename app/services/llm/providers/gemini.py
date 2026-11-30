@@ -103,8 +103,28 @@ class GeminiProvider(BaseLLMProvider):
                 "Gemini returned an invalid response format."
             ) from exc
 
+    # Gemini model IDs that are embedding / task-specific rather than chat.
+    # These support generateContent but are not suitable for LLM chat operations.
+    _NON_CHAT_SEGMENTS: frozenset[str] = frozenset(
+        {"embedding", "aqa", "retrieval", "reranking"}
+    )
+
     def list_models(self) -> list[dict]:
-        """Fetch available models from Gemini."""
+        """Fetch chat-capable, non-deprecated models from Gemini with lifecycle metadata.
+
+        The Gemini /v1beta/models endpoint provides:
+        - ``supportedGenerationMethods``: list of method names.  We require
+          ``"generateContent"`` to be present.
+        - ``state`` (optional): may be ``"STABLE"``, ``"PREVIEW"`` or
+          ``"DEPRECATED"``.  We exclude ``"DEPRECATED"`` models.
+          STABLE → available; PREVIEW → preview; absent → available (conservative).
+        - ``name``: the model resource name, e.g. ``"models/gemini-2.5-flash"``.
+        - ``displayName``: human-readable label.
+
+        Gemini uses ``responseMimeType: application/json`` for structured output.
+        This is supported on all ``generateContent``-capable 1.5+ / 2.x models.
+        """
+        from app.services.llm.model_status import ModelInfo
 
         try:
             response = httpx.get(
@@ -118,16 +138,46 @@ class GeminiProvider(BaseLLMProvider):
             response.raise_for_status()
             data = response.json()
 
-            return [
-                {
-                    "id": model["name"].replace("models/", ""),
-                    "name": model["displayName"],
-                    "provider": "gemini",
-                }
-                for model in data.get("models", [])
-                if model.get("name")
-                and "generateContent" in model.get("supportedGenerationMethods", [])
-            ]
+            result = []
+            for model in data.get("models", []):
+                name: str = model.get("name", "")
+                if not name:
+                    continue
+
+                # Must support generateContent.
+                methods = model.get("supportedGenerationMethods", [])
+                if "generateContent" not in methods:
+                    continue
+
+                # Exclude deprecated models.
+                state = (model.get("state") or "").upper()
+                if state == "DEPRECATED":
+                    continue
+
+                model_id = name.replace("models/", "")
+
+                # Exclude non-chat model families by ID segment.
+                id_lower = model_id.lower()
+                if any(seg in id_lower for seg in self._NON_CHAT_SEGMENTS):
+                    continue
+
+                # Map Gemini state to lifecycle.
+                # STABLE → available; PREVIEW → preview; absent/unknown → available.
+                lifecycle = "preview" if state == "PREVIEW" else "available"
+
+                # responseMimeType: application/json is supported on all
+                # generateContent-capable Gemini 1.5+ and 2.x models.
+                info = ModelInfo(
+                    id=model_id,
+                    name=model.get("displayName", model_id),
+                    provider="gemini",
+                    lifecycle=lifecycle,
+                    compatibility="compatible",
+                    json_mode=True,
+                )
+                result.append(info.to_dict())
+
+            return result
 
         except httpx.HTTPStatusError as exc:
             raise RuntimeError(

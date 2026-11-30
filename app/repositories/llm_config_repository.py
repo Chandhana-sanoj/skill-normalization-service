@@ -126,6 +126,62 @@ class LLMConfigRepository:
             "updated_at": row[8],
         }
 
+    def delete_with_history(
+        self,
+        organization_id: int,
+        changed_by_user_id: int | None,
+        changed_by_role: str,
+        previous_config: dict | None,
+        reason: str | None = None,
+    ) -> bool:
+        """Delete the organization's custom LLM config and record the reset in history.
+
+        Both operations run in a single transaction.
+        Returns True if a row was deleted, False if the org had no custom config.
+        """
+
+        delete_query = """
+            DELETE FROM public.organization_llm_config
+            WHERE organization_id = %s
+            RETURNING provider, model;
+        """
+
+        history_query = """
+            INSERT INTO public.llm_config_history (
+                organization_id,
+                changed_by_user_id,
+                changed_by_role,
+                previous_config,
+                new_config,
+                change_type,
+                verification_status,
+                reason
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
+        """
+
+        with psycopg.connect(**self.db_config) as conn:
+            with conn.cursor() as cur:
+                cur.execute(delete_query, (organization_id,))
+                deleted = cur.fetchone()
+
+                if deleted:
+                    cur.execute(
+                        history_query,
+                        (
+                            organization_id,
+                            changed_by_user_id,
+                            changed_by_role,
+                            Jsonb(previous_config) if previous_config else None,
+                            Jsonb({"provider": "groq", "model": "system_default"}),
+                            "reset_to_default",
+                            "unverified",
+                            reason,
+                        ),
+                    )
+
+        return bool(deleted)
+
     def save_history(
         self,
         organization_id: int,
@@ -167,6 +223,7 @@ class LLMConfigRepository:
                         reason,
                     ),
                 )
+
     def get_history(
         self,
         organization_id: int,
@@ -225,6 +282,7 @@ class LLMConfigRepository:
         previous_config: dict | None,
         new_config: dict,
         change_type: str,
+        reason: str | None = None,
     ) -> dict:
 
         config_query = """
@@ -265,9 +323,10 @@ class LLMConfigRepository:
                 previous_config,
                 new_config,
                 change_type,
-                verification_status
+                verification_status,
+                reason
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s);
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
         """
 
         with psycopg.connect(**self.db_config) as conn:
@@ -297,6 +356,7 @@ class LLMConfigRepository:
                         Jsonb(new_config),
                         change_type,
                         verification_status,
+                        reason,
                     ),
                 )
 

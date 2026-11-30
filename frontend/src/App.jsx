@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import "./App.css";
+import LLMConfigPage from "./LLMConfigPage.jsx";
 
 // Backend URL can be overridden in .env with VITE_API_BASE_URL.
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
@@ -38,12 +39,12 @@ function makeSession(user, token) {
 }
 
 const NAV_ITEMS = [
-  { id: "catalog",    label: "Main Catalog",         adminOnly: false },
-  { id: "org-skills", label: "Organization Skills",  adminOnly: false },
+  { id: "skills",     label: "Skills",               adminOnly: false },
   { id: "unresolved", label: "Unresolved Skills",    adminOnly: true  },
   { id: "normalize",  label: "Normalize Skill",      adminOnly: false }, // NEW
   { id: "output",     label: "Normalization Output", adminOnly: false },
   { id: "users",      label: "User Management",      adminOnly: true  },
+  { id: "llm-config", label: "LLM Configuration",   adminOnly: true  },
 ];
 
 const PAGE_SIZE = 25;
@@ -2594,6 +2595,45 @@ function UserManagementAdminPage({ session }) {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════════════════
+// SKILLS PAGE  (tabbed wrapper — Main Catalogue + Organization Skills)
+// ══════════════════════════════════════════════════════════════════════════════
+function SkillsPage({ session }) {
+  const [activeTab, setActiveTab] = useState("catalog");
+
+  return (
+    <>
+      {/* Tab bar — lives outside the child .page so it stacks neatly above */}
+      <div className="skills-tabs" role="tablist" aria-label="Skills sections">
+        <button
+          role="tab"
+          id="tab-catalog"
+          aria-controls="tabpanel-catalog"
+          aria-selected={activeTab === "catalog"}
+          className={`skills-tab ${activeTab === "catalog" ? "skills-tab--active" : ""}`}
+          onClick={() => setActiveTab("catalog")}
+        >
+          Main Catalogue
+        </button>
+        <button
+          role="tab"
+          id="tab-org-skills"
+          aria-controls="tabpanel-org-skills"
+          aria-selected={activeTab === "org-skills"}
+          className={`skills-tab ${activeTab === "org-skills" ? "skills-tab--active" : ""}`}
+          onClick={() => setActiveTab("org-skills")}
+        >
+          Organization Skills
+        </button>
+      </div>
+
+      {/* Only the active panel is mounted/rendered */}
+      {activeTab === "catalog"    && <CatalogPage   session={session} />}
+      {activeTab === "org-skills" && <OrgSkillsPage session={session} />}
+    </>
+  );
+}
+
 // SIDEBAR
 // ══════════════════════════════════════════════════════════════════════════════
 function Sidebar({ session, activePage, onNavigate, onSignOut }) {
@@ -2629,12 +2669,14 @@ function Sidebar({ session, activePage, onNavigate, onSignOut }) {
 
 function NavIcon({ id }) {
   const icons = {
+    skills:       (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /></svg>),
     catalog:      (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /></svg>),
     "org-skills": (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>),
     unresolved:   (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" /></svg>),
     normalize:    (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>),
     output:       (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12" /></svg>),
     users:        (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>),
+    "llm-config": (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M16.24 7.76a6 6 0 0 1 0 8.49M4.93 4.93a10 10 0 0 0 0 14.14M7.76 7.76a6 6 0 0 0 0 8.49"/></svg>),
   };
   return icons[id] ?? null;
 }
@@ -2643,12 +2685,14 @@ function NavIcon({ id }) {
 // PAGE ROUTER
 // ══════════════════════════════════════════════════════════════════════════════
 function PageRouter({ pageId, session, outputCache, setOutputCache }) {
-  if (pageId === "catalog")    return <CatalogPage session={session} />;
-  if (pageId === "org-skills") return <OrgSkillsPage session={session} />;
-  if (pageId === "unresolved") return <UnresolvedPage session={session} />;
-  if (pageId === "normalize")  return <NormalizeSkillPage token={session.token} />;
-  if (pageId === "output")     return <OutputPage session={session} outputCache={outputCache} setOutputCache={setOutputCache} />;
-  if (pageId === "users")      return <UserManagementPage session={session} />;
+  if (pageId === "skills")      return <SkillsPage session={session} />;
+  if (pageId === "catalog")     return <CatalogPage session={session} />;
+  if (pageId === "org-skills")  return <OrgSkillsPage session={session} />;
+  if (pageId === "unresolved")  return <UnresolvedPage session={session} />;
+  if (pageId === "normalize")   return <NormalizeSkillPage token={session.token} />;
+  if (pageId === "output")      return <OutputPage session={session} outputCache={outputCache} setOutputCache={setOutputCache} />;
+  if (pageId === "users")       return <UserManagementPage session={session} />;
+  if (pageId === "llm-config")  return <LLMConfigPage session={session} />;
   return null;
 }
 
